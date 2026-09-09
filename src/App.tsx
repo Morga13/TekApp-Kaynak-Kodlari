@@ -684,12 +684,25 @@ export default function App() {
           )}
           {isOnline && !syncing && offlineQueueCount > 0 && (
             <button
-              onClick={() => {
+              onClick={async () => {
                 setSyncing(true);
-                processOfflineQueue(() => loadAllData(true)).finally(() => {
+                try {
+                  const result = await processOfflineQueue(() => loadAllData(true));
+                  setOfflineQueueCount(getOfflineQueue().length);
+                  if (result.syncedCount > 0) {
+                    alert(`✅ ${result.syncedCount} bekleyen işlem başarıyla senkronize edildi.`);
+                  } else if (result.errors > 0) {
+                    alert(`⚠️ Senkronizasyon sırasında ${result.errors} hata oluştu. Lütfen tekrar deneyin.`);
+                  } else {
+                    alert("ℹ️ Senkronize edilecek işlem bulunamadı.");
+                  }
+                } catch (err) {
+                  console.error("Sync button error:", err);
+                  alert("❌ Senkronizasyon başarısız oldu. Lütfen internet bağlantınızı kontrol edin.");
+                } finally {
                   setOfflineQueueCount(getOfflineQueue().length);
                   setSyncing(false);
-                });
+                }
               }}
               className="flex items-center gap-1.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2.5 py-1 rounded-full text-[11px] font-semibold hover:bg-emerald-500/30 transition cursor-pointer"
             >

@@ -88,15 +88,29 @@ function isValidLatLng(lat: number, lng: number): boolean {
 
 /**
  * Adres dizesi koordinat içeriyorsa doğrudan rota / navigasyon başlatacak URL döner.
- * Koordinat yoksa Google Maps arama URL'i döner.
+ * iOS'ta Apple Maps, Android'de Google Maps açılır.
+ * Platform parametresi opsiyoneldir; verilmezse Google Maps kullanılır.
  */
-export function getMapsNavigationUrl(address: string): string {
+export function getMapsNavigationUrl(address: string, platform?: string): string {
   if (!address || !address.trim()) return '';
   const coords = parseCoordinatesOrLink(address);
+
+  const isIOS = platform === 'ios';
+
   if (coords) {
+    if (isIOS) {
+      // Apple Maps turn-by-turn navigasyon
+      return `maps://maps.apple.com/?daddr=${coords.lat},${coords.lng}&dirflg=d`;
+    }
+    // Google Maps turn-by-turn navigasyon (Android & web)
     return `https://www.google.com/maps/dir/?api=1&destination=${coords.lat},${coords.lng}`;
   }
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address.trim())}`;
+
+  const encoded = encodeURIComponent(address.trim());
+  if (isIOS) {
+    return `maps://maps.apple.com/?daddr=${encoded}`;
+  }
+  return `https://www.google.com/maps/search/?api=1&query=${encoded}`;
 }
 
 /**

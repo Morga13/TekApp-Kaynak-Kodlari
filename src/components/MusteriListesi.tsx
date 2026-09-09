@@ -416,7 +416,7 @@ export default function MusteriListesi({
                 {m.adres && (
                   <button
                     onClick={() => {
-                      safeOpenUrl(getMapsNavigationUrl(m.adres));
+                      safeOpenUrl(getMapsNavigationUrl(m.adres, Capacitor.getPlatform()));
                     }}
                     className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center text-sky-600 hover:bg-sky-50 rounded-lg transition active:scale-95"
                     title="Haritada Aç / Yol Tarifi"

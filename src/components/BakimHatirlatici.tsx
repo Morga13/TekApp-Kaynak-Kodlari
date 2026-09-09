@@ -97,7 +97,7 @@ export default function BakimHatirlatici({
       alert("Müşterinin adres bilgisi bulunmuyor.");
       return;
     }
-    const url = getMapsNavigationUrl(adres);
+    const url = getMapsNavigationUrl(adres, Capacitor.getPlatform());
     if (typeof Capacitor !== 'undefined' && Capacitor.isNativePlatform()) {
       window.location.href = url;
     } else {

@@ -34,14 +34,29 @@ describe('location utils', () => {
     expect(res).toEqual({ lat: 37.194521, lng: 40.582134 });
   });
 
-  it('should return navigation URL if coordinates present', () => {
+  it('should return Google Maps navigation URL by default (Android/web)', () => {
     const url = getMapsNavigationUrl('Tepebaşı Mah. [📍 37.194521, 40.582134]');
     expect(url).toBe('https://www.google.com/maps/dir/?api=1&destination=37.194521,40.582134');
   });
 
-  it('should return search URL if only plain text address', () => {
+  it('should return Google Maps navigation URL for android platform', () => {
+    const url = getMapsNavigationUrl('Tepebaşı Mah. [📍 37.194521, 40.582134]', 'android');
+    expect(url).toBe('https://www.google.com/maps/dir/?api=1&destination=37.194521,40.582134');
+  });
+
+  it('should return Apple Maps navigation URL for ios platform', () => {
+    const url = getMapsNavigationUrl('Tepebaşı Mah. [📍 37.194521, 40.582134]', 'ios');
+    expect(url).toBe('maps://maps.apple.com/?daddr=37.194521,40.582134&dirflg=d');
+  });
+
+  it('should return Google Maps search URL for plain text (Android/web)', () => {
     const url = getMapsNavigationUrl('Kızıltepe Tepebaşı Mah.');
     expect(url).toBe('https://www.google.com/maps/search/?api=1&query=K%C4%B1z%C4%B1ltepe%20Tepeba%C5%9F%C4%B1%20Mah.');
+  });
+
+  it('should return Apple Maps search URL for plain text (iOS)', () => {
+    const url = getMapsNavigationUrl('Kızıltepe Tepebaşı Mah.', 'ios');
+    expect(url).toBe('maps://maps.apple.com/?daddr=K%C4%B1z%C4%B1ltepe%20Tepeba%C5%9F%C4%B1%20Mah.');
   });
 
   it('should format address with components and coordinate tag', () => {

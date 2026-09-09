@@ -346,7 +346,7 @@ export default function MusteriDetay({
                 <MapPin className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />
                 <span className="flex-1 line-clamp-2">{musteri.adres}</span>
                 <button
-                  onClick={() => safeOpenUrl(getMapsNavigationUrl(musteri.adres))}
+                  onClick={() => safeOpenUrl(getMapsNavigationUrl(musteri.adres, Capacitor.getPlatform()))}
                   className="text-sky-300 hover:underline text-[11px] shrink-0 font-medium ml-1"
                 >
                   Yol Tarifi
