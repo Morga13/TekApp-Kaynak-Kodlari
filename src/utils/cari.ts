@@ -133,18 +133,14 @@ export function getMusteriCariOzet(
   // Toplam Alacak = Bakım ve Cihaz Satışı tutarlarının toplamı
   const toplamAlacak = mBakimlar.reduce((sum, b) => sum + (b.toplam || 0), 0);
 
-  // Geriye dönük uyumluluk: Eski kayıtlarda b.odendi === 1 olan ve tahsilatlar tablosunda henüz kaydı olmayan eski bakımlar için tahsilat hesapla
-  let tahsilEdilen = mTahsilatlar.reduce((sum, t) => sum + (t.tutar || 0), 0);
+  // Tahsil Edilen = Tahsilatlar tablosundaki toplam ödemeler
+  const tahsilEdilen = mTahsilatlar.reduce((sum, t) => sum + (t.tutar || 0), 0);
 
-  // Eski tekil odendi === 1 durumundaki bakımlar için tahsilatları dahil et (çift sayılmaması için kontrol)
-  for (const b of mBakimlar) {
-    if (b.odendi === 1) {
-      const varMi = mTahsilatlar.some(t => t.bakim_id === b.id);
-      if (!varMi) {
-        tahsilEdilen += (b.toplam || 0);
-      }
-    }
-  }
+  // NOT: Eski geriye dönük uyumluluk kodu (odendi === 1 → otomatik tahsilat sayma)
+  // kaldırıldı. Bu mantık, tahsilat kaydı bakim_id olmadan kaydedildiğinde
+  // çift sayıma neden oluyordu (hem tahsilat tablosu hem odendi === 1 üzerinden aynı
+  // ödeme iki kez sayılıyordu). Artık sadece tahsilatlar tablosu borç takibinin
+  // tek doğru kaynağıdır (single source of truth).
 
   const kalanBakiye = Math.max(0, toplamAlacak - tahsilEdilen);
 
@@ -180,23 +176,8 @@ export function getMusteriCariHareketleri(
       ref_id: b.id
     });
 
-    // Eski kayıtların geriye dönük ödeme logunu tarihe ekle (eğer tahsilatlarda yoksa)
-    if (b.odendi === 1) {
-      const varMi = mTahsilatlar.some(t => t.bakim_id === b.id);
-      if (!varMi) {
-        hareketler.push({
-          id: `eski_odeme_${b.id}`,
-          musteri_id: b.musteri_id,
-          tarih: b.tarih,
-          tip: "ALACAK",
-          kategori: "TAHSILAT",
-          tutar: b.toplam || 0,
-          baslik: "💵 Ödeme Alındı",
-          aciklama: "Tam Ödeme Kapatıldı (Eski Kayıt)",
-          ref_id: b.id
-        });
-      }
-    }
+    // NOT: Eski "odendi === 1 → otomatik alacak hareketi" mantığı kaldırıldı.
+    // Bu mantık çift sayıma neden oluyordu. Tahsilatlar tablosu tek doğru kaynaktır.
   }
 
   // 2. Alacak Hareketleri (Tahsilatlar / Ödemeler)

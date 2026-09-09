@@ -53,5 +53,8 @@
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",
     "vitest": "^4.1.10"
+  },
+  "allowScripts": {
+    "dugite@3.2.3": true
   }
 }
