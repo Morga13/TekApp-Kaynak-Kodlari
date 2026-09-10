@@ -130,27 +130,23 @@ export function getMusteriCariOzet(
   const mBakimlar = bakimlar.filter(b => Number(b.musteri_id) === Number(musteriId));
   const mTahsilatlar = tahsilatlar.filter(t => Number(t.musteri_id) === Number(musteriId));
 
-  // Toplam Alacak = Bakım ve Cihaz Satışı tutarlarının toplamı
+  // Toplam Alacak = Müşteriye yapılan tüm bakım ve satışların genel toplamı
   const toplamAlacak = mBakimlar.reduce((sum, b) => sum + (b.toplam || 0), 0);
 
-  // Tahsil Edilen = Tahsilatlar tablosundaki toplam ödemeler
-  let tahsilEdilen = mTahsilatlar.reduce((sum, t) => sum + (t.tutar || 0), 0);
+  // Peşin / kapatılmış bakımlar tutarı (odendi = 1)
+  const sPaid = mBakimlar.filter(b => b.odendi === 1).reduce((sum, b) => sum + (b.toplam || 0), 0);
+  // Açıkta / borçta olan bakımlar tutarı (odendi = 0)
+  const sUnpaid = mBakimlar.filter(b => b.odendi === 0).reduce((sum, b) => sum + (b.toplam || 0), 0);
+  // Tahsilatlar tablosundaki ödemeler toplamı
+  const sTahsilat = mTahsilatlar.reduce((sum, t) => sum + (t.tutar || 0), 0);
 
-  // Geriye dönük uyumluluk: Eski kayıtlarda odendi=1 olan bakımlar için,
-  // tahsilatlar tablosunda bu bakıma ait kayıt yoksa ödeme olarak say.
-  // NOT: Tahsilat akışı artık bakımların odendi bayrağına dokunmuyor,
-  // bu yüzden çift sayım riski yoktur. odendi=1 olan bakımlar yalnızca
-  // eski sistemden veya manuel işaretlemeden gelir.
-  for (const b of mBakimlar) {
-    if (b.odendi === 1) {
-      const varMi = mTahsilatlar.some(t => t.bakim_id === b.id);
-      if (!varMi) {
-        tahsilEdilen += (b.toplam || 0);
-      }
-    }
-  }
-
-  const kalanBakiye = Math.max(0, toplamAlacak - tahsilEdilen);
+  // ÇİFT SAYIM VE HAYALET BAKİYE ÇÖZÜMÜ:
+  // Sistemde geçmişte "Ödeme Al" yapıldığında hem tahsilatlar tablosuna kayıt atılmış
+  // hem de bakım odendi=1 yapılmıştır. Bu yüzden tahsilatlar öncelikle kapatılmış (odendi=1)
+  // bakımlarla eşleşir. Kalan tahsilat fazlası varsa, açıkta olan (odendi=0) bakımlardan düşer.
+  const tahsilatForUnpaid = Math.max(0, sTahsilat - sPaid);
+  const kalanBakiye = Math.max(0, sUnpaid - tahsilatForUnpaid);
+  const tahsilEdilen = Math.max(0, toplamAlacak - kalanBakiye);
 
   return {
     toplamAlacak,
@@ -183,24 +179,6 @@ export function getMusteriCariHareketleri(
       aciklama: b.not || (isSatisi ? "Cihaz satışı yapıldı" : "Servis ve bakım hizmeti"),
       ref_id: b.id
     });
-
-    // Geriye dönük: odendi=1 bakımların ödeme hareketi (tahsilatta bakim_id ile eşleşme yoksa)
-    if (b.odendi === 1) {
-      const varMi = mTahsilatlar.some(t => t.bakim_id === b.id);
-      if (!varMi) {
-        hareketler.push({
-          id: `eski_odeme_${b.id}`,
-          musteri_id: b.musteri_id,
-          tarih: b.tarih,
-          tip: "ALACAK",
-          kategori: "TAHSILAT",
-          tutar: b.toplam || 0,
-          baslik: "💵 Ödeme Alındı",
-          aciklama: "Tam Ödeme Kapatıldı (Eski Kayıt)",
-          ref_id: b.id
-        });
-      }
-    }
   }
 
   // 2. Alacak Hareketleri (Tahsilatlar / Ödemeler)
@@ -219,8 +197,36 @@ export function getMusteriCariHareketleri(
     });
   }
 
-  // Tarihe göre yeniden eskiye (veya eskiden yeniye) sırala
-  return hareketler.sort((a, b) => new Date(b.tarih).getTime() - new Date(a.tarih).getTime());
+  // 3. Tahsilatlar tablosunda ayrıca yer almayan peşin ödenmiş (odendi=1) bakımlar için Alacak hareketi
+  const sTahsilat = mTahsilatlar.reduce((sum, t) => sum + (t.tutar || 0), 0);
+  let availableTahsilatCredit = sTahsilat;
+
+  for (const b of mBakimlar) {
+    if (b.odendi === 1) {
+      const tutar = b.toplam || 0;
+      if (availableTahsilatCredit >= tutar) {
+        // Bu bakım zaten tahsilatlar tablosundaki bir ödeme ile temsil ediliyor, çift kayıt ekleme!
+        availableTahsilatCredit -= tutar;
+      } else {
+        // Tahsilat tablosunda karşılığı olmayan kısım için peşin ödeme hareketi ekle
+        const kalanTutar = tutar - availableTahsilatCredit;
+        availableTahsilatCredit = 0;
+        hareketler.push({
+          id: `eski_odeme_${b.id}`,
+          musteri_id: b.musteri_id,
+          tarih: b.tarih,
+          tip: "ALACAK",
+          kategori: "TAHSILAT",
+          tutar: kalanTutar,
+          baslik: "💵 Peşin Ödeme",
+          aciklama: "Peşin / Kapatılmış (Eski Kayıt)",
+          ref_id: b.id
+        });
+      }
+    }
+  }
+
+  return hareketler.sort((a, b) => b.tarih.localeCompare(a.tarih));
 }
 
 // ─────────────────────────────────────────

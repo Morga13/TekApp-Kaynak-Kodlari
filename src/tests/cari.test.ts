@@ -45,21 +45,20 @@ describe("Kısmi Ödeme Senaryosu (9000 borç, 4000 ödeme)", () => {
     expect(ozet.kalanBakiye).toBe(5000);
   });
 
-  it("odendi=1 bakım + genel tahsilat → ikisi de ayrı ödeme olarak sayılır", () => {
-    // Tahsilat akışı artık odendi=1 ayarlamıyor, bu yüzden odendi=1 eski sistem ödeme,
-    // tahsilat ise ayrı/yeni bir ödeme. İkisi de sayılır.
+  it("odendi=1 bakım + aynı tutarda genel tahsilat → çift sayılmaz, bakiye sıfır kalır", () => {
+    // Bakım 9000 (odendi=1) ve tahsilat 9000 → toplam ödeme 9000 olmalı, 18000 olmamalı
     const bakimlar: Bakim[] = [
       { id: 201, musteri_id: 10, tarih: "2026-09-01", parcalar: "[]", toplam: 9000, not: "", odendi: 1 }
     ];
 
     const tahsilatlar: Tahsilat[] = [
-      { id: "ths_1", musteri_id: 10, tarih: "2026-09-05", tutar: 4000, aciklama: "Kısmi ödeme" }
+      { id: "ths_1", musteri_id: 10, tarih: "2026-09-05", tutar: 9000, aciklama: "Tahsilat" }
     ];
 
     const ozet = getMusteriCariOzet(10, bakimlar, tahsilatlar);
-    // odendi=1 bakım (9000) + tahsilat (4000) = 13000
-    expect(ozet.tahsilEdilen).toBe(13000);
-    expect(ozet.kalanBakiye).toBe(0); // max(0, 9000-13000) = 0
+    expect(ozet.toplamAlacak).toBe(9000);
+    expect(ozet.tahsilEdilen).toBe(9000);
+    expect(ozet.kalanBakiye).toBe(0);
   });
 });
 
@@ -142,36 +141,38 @@ describe("Eski Kayıt Uyumluluğu — odendi=1 ve hiç tahsilat yoksa", () => {
     expect(ozet.kalanBakiye).toBe(3000);
   });
 
-  it("odendi=1 bakım + genel tahsilat (bakim_id yok) → her ikisi de sayılır", () => {
-    // Bu senaryo: eski bakım odendi=1 + yeni ayrı bir ödeme
-    // bakim_id eşleşmesi olmadığı için ikisi de sayılır
+  it("Yusuf Boyacı Senaryosu: odendi=1 (1500₺) + tahsilat (1500₺) sonrası yeni bakım (1000₺, odendi=0) borç olarak görünmeli", () => {
     const bakimlar: Bakim[] = [
-      { id: 801, musteri_id: 70, tarih: "2026-01-01", parcalar: "[]", toplam: 5000, not: "", odendi: 1 }
+      { id: 148, musteri_id: 155, tarih: "2026-08-06", parcalar: "[]", toplam: 1500, not: "", odendi: 1 },
+      { id: 912, musteri_id: 155, tarih: "2026-09-10", parcalar: "[]", toplam: 1000, not: "", odendi: 0 }
     ];
 
     const tahsilatlar: Tahsilat[] = [
-      { id: "ths_1", musteri_id: 70, tarih: "2026-03-01", tutar: 3000, aciklama: "Yeni ödeme" }
+      { id: "ths_155", musteri_id: 155, tarih: "2026-08-12", tutar: 1500, aciklama: "Tahsilat" }
     ];
 
-    const ozet = getMusteriCariOzet(70, bakimlar, tahsilatlar);
-    // odendi=1 bakım (5000) + tahsilat (3000) = 8000 tahsil edilmiş
-    // toplamAlacak = 5000, tahsilEdilen = 8000 → kalanBakiye = max(0, 5000-8000) = 0
-    expect(ozet.tahsilEdilen).toBe(8000);
-    expect(ozet.kalanBakiye).toBe(0);
+    const ozet = getMusteriCariOzet(155, bakimlar, tahsilatlar);
+    expect(ozet.toplamAlacak).toBe(2500);
+    expect(ozet.tahsilEdilen).toBe(1500);
+    // 1500 tahsilat ilk bakımı kapatır, yeni 1000 TL bakım borç olarak kalmalıdır (sıfırlanmaz!)
+    expect(ozet.kalanBakiye).toBe(1000);
   });
 
-  it("odendi=1 bakım + tahsilat with bakim_id match → çift sayılmaz", () => {
+  it("H Mahmut Erdoğan Senaryosu: odendi=1 (1200₺) + tahsilat (1200₺) sonrası ödenmemiş bakımlar eksiksiz borç yazmalı", () => {
     const bakimlar: Bakim[] = [
-      { id: 901, musteri_id: 80, tarih: "2026-01-01", parcalar: "[]", toplam: 5000, not: "", odendi: 1 }
+      { id: 329, musteri_id: 271, tarih: "2026-08-21", parcalar: "[]", toplam: 1200, not: "", odendi: 1 },
+      { id: 871, musteri_id: 271, tarih: "2026-09-09", parcalar: "[]", toplam: 600, not: "", odendi: 0 },
+      { id: 914, musteri_id: 271, tarih: "2026-09-10", parcalar: "[]", toplam: 1400, not: "", odendi: 0 }
     ];
 
     const tahsilatlar: Tahsilat[] = [
-      { id: "ths_1", musteri_id: 80, bakim_id: 901, tarih: "2026-01-01", tutar: 5000, aciklama: "Tam ödeme" }
+      { id: "ths_271", musteri_id: 271, tarih: "2026-08-21", tutar: 1200, aciklama: "Tahsilat" }
     ];
 
-    const ozet = getMusteriCariOzet(80, bakimlar, tahsilatlar);
-    // bakim_id eşleşiyor → odendi=1 sayılmaz, sadece tahsilat sayılır
-    expect(ozet.tahsilEdilen).toBe(5000);
-    expect(ozet.kalanBakiye).toBe(0);
+    const ozet = getMusteriCariOzet(271, bakimlar, tahsilatlar);
+    expect(ozet.toplamAlacak).toBe(3200);
+    expect(ozet.tahsilEdilen).toBe(1200);
+    // 600 + 1400 = 2000 TL ödenmemiş bakım borcu kalmalıdır
+    expect(ozet.kalanBakiye).toBe(2000);
   });
 });
