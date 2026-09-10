@@ -1,5 +1,5 @@
 import React, { useState, Suspense } from "react";
-import { Musteri, Bakim } from "../types";
+import { Musteri, Bakim, Tahsilat } from "../types";
 import { Search, Plus, Phone, MapPin, FileText, Edit2, Trash2, Eye, X, Smartphone, MessageSquare, LocateFixed, Loader2, Wallet, Map as MapIcon, Navigation } from "lucide-react";
 import { Contacts } from "@capacitor-community/contacts";
 import { Geolocation } from "@capacitor/geolocation";
@@ -41,17 +41,21 @@ const MapErrorBoundary = MapErrorBoundaryInner as React.ComponentType<{ children
 interface MusteriListesiProps {
   musteriler: Musteri[];
   bakimlar?: Bakim[];
+  tahsilatlar?: Tahsilat[];
   onAddOrEdit: (musteri: Omit<Musteri, "id"> & { id?: number }) => Promise<boolean>;
   onDelete: (id: number) => void;
   onSelectMusteri: (id: number) => void;
+  onSaveTahsilat?: (tahsilat: Omit<Tahsilat, "id"> & { id?: string }) => Promise<Tahsilat[]>;
 }
 
 export default function MusteriListesi({
   musteriler,
   bakimlar = [],
+  tahsilatlar = [],
   onAddOrEdit,
   onDelete,
-  onSelectMusteri
+  onSelectMusteri,
+  onSaveTahsilat
 }: MusteriListesiProps) {
   const [search, setSearch] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
@@ -84,14 +88,14 @@ export default function MusteriListesi({
   const [tahsilatNot, setTahsilatNot] = useState("");
 
   const handleOpenQuickOdeme = (m: Musteri) => {
-    const ozet = getMusteriCariOzet(m.id, bakimlar);
+    const ozet = getMusteriCariOzet(m.id, bakimlar, tahsilatlar);
     setOdemeModalMusteri(m);
     setTahsilatTutar(ozet.kalanBakiye > 0 ? String(ozet.kalanBakiye) : "");
     setTahsilatTarih(new Date().toISOString().split("T")[0]);
     setTahsilatNot("Tahsilat");
   };
 
-  const handleSaveQuickTahsilat = () => {
+  const handleSaveQuickTahsilat = async () => {
     if (!odemeModalMusteri) return;
     const tutarNum = parseFloat(tahsilatTutar.replace(",", "."));
     if (isNaN(tutarNum) || tutarNum <= 0) {
@@ -99,12 +103,18 @@ export default function MusteriListesi({
       return;
     }
 
-    saveTahsilat({
+    const payload = {
       musteri_id: odemeModalMusteri.id,
       tarih: tahsilatTarih || new Date().toISOString().split("T")[0],
       tutar: tutarNum,
       aciklama: tahsilatNot.trim() || "Tahsilat"
-    });
+    };
+
+    if (onSaveTahsilat) {
+      await onSaveTahsilat(payload);
+    } else {
+      saveTahsilat(payload);
+    }
 
     setOdemeModalMusteri(null);
     setTahsilatTutar("");
@@ -317,10 +327,10 @@ export default function MusteriListesi({
   const cariOzetMap = React.useMemo(() => {
     const map = new Map();
     filtered.forEach(m => {
-      map.set(m.id, getMusteriCariOzet(m.id, bakimlar));
+      map.set(m.id, getMusteriCariOzet(m.id, bakimlar, tahsilatlar));
     });
     return map;
-  }, [filtered, bakimlar]);
+  }, [filtered, bakimlar, tahsilatlar]);
 
   return (
     <div className="flex flex-col h-full bg-slate-50 w-full max-w-full overflow-x-hidden">

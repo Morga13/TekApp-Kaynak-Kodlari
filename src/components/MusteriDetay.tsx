@@ -230,21 +230,9 @@ export default function MusteriDetay({
       localSaveTahsilat(tahsilatPayload);
     }
 
-    // Ödenmemiş bakım kayıtlarını güncelle — SADECE tam karşılanan bakımları "ödendi" yap
-    // Kısmi ödeme durumunda bakımı ödendi olarak İŞARETLEME — tahsilat kaydı zaten borcu takip eder
-    const odenmemis = mBakimlar.filter(b => b.odendi === 0).sort((a, b) => a.tarih.localeCompare(b.tarih));
-    if (odenmemis.length > 0) {
-      let kalanTutar = tutarNum;
-      for (const b of odenmemis) {
-        if (kalanTutar >= (b.toplam || 0)) {
-          // Ödeme bu bakımın tamamını karşılıyor → ödendi olarak işaretle
-          onUpdateOdemeDurumu(b.id, 1);
-          kalanTutar -= (b.toplam || 0);
-        }
-        // Kısmi ödeme → bakımı ödendi YAPMA, sadece tahsilat kaydı borçtan düşer
-        if (kalanTutar <= 0) break;
-      }
-    }
+    // NOT: Bakım kayıtlarının odendi bayrağına DOKUNMA.
+    // Tahsilat kaydı zaten ödemeyi takip eder. odendi=1 ayarlamak
+    // cari hesap hesaplamasında çift sayıma neden olur.
 
     setTahsilatTutar("");
     setOdemeModalOpen(false);

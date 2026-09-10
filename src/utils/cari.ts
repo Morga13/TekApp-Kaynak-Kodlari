@@ -127,8 +127,8 @@ export function getMusteriCariOzet(
   bakimlar: Bakim[],
   tahsilatlar: Tahsilat[] = getTahsilatlar()
 ): MusteriCariOzet {
-  const mBakimlar = bakimlar.filter(b => b.musteri_id === musteriId);
-  const mTahsilatlar = tahsilatlar.filter(t => t.musteri_id === musteriId);
+  const mBakimlar = bakimlar.filter(b => Number(b.musteri_id) === Number(musteriId));
+  const mTahsilatlar = tahsilatlar.filter(t => Number(t.musteri_id) === Number(musteriId));
 
   // Toplam Alacak = Bakım ve Cihaz Satışı tutarlarının toplamı
   const toplamAlacak = mBakimlar.reduce((sum, b) => sum + (b.toplam || 0), 0);
@@ -136,13 +136,15 @@ export function getMusteriCariOzet(
   // Tahsil Edilen = Tahsilatlar tablosundaki toplam ödemeler
   let tahsilEdilen = mTahsilatlar.reduce((sum, t) => sum + (t.tutar || 0), 0);
 
-  // Geriye dönük uyumluluk (eski kayıtlar):
-  // Müşterinin HİÇ tahsilat kaydı yoksa → eski odendi=1 bakımları ödeme sayılır.
-  // Müşterinin tahsilat kaydı VARSA → sadece tahsilatlar tablosu geçerlidir
-  // (çift sayımı engeller: tahsilat + odendi=1 aynı ödemeyi iki kez saymaz).
-  if (mTahsilatlar.length === 0) {
-    for (const b of mBakimlar) {
-      if (b.odendi === 1) {
+  // Geriye dönük uyumluluk: Eski kayıtlarda odendi=1 olan bakımlar için,
+  // tahsilatlar tablosunda bu bakıma ait kayıt yoksa ödeme olarak say.
+  // NOT: Tahsilat akışı artık bakımların odendi bayrağına dokunmuyor,
+  // bu yüzden çift sayım riski yoktur. odendi=1 olan bakımlar yalnızca
+  // eski sistemden veya manuel işaretlemeden gelir.
+  for (const b of mBakimlar) {
+    if (b.odendi === 1) {
+      const varMi = mTahsilatlar.some(t => t.bakim_id === b.id);
+      if (!varMi) {
         tahsilEdilen += (b.toplam || 0);
       }
     }
@@ -162,8 +164,8 @@ export function getMusteriCariHareketleri(
   bakimlar: Bakim[],
   tahsilatlar: Tahsilat[] = getTahsilatlar()
 ): CariHareket[] {
-  const mBakimlar = bakimlar.filter(b => b.musteri_id === musteriId);
-  const mTahsilatlar = tahsilatlar.filter(t => t.musteri_id === musteriId);
+  const mBakimlar = bakimlar.filter(b => Number(b.musteri_id) === Number(musteriId));
+  const mTahsilatlar = tahsilatlar.filter(t => Number(t.musteri_id) === Number(musteriId));
 
   const hareketler: CariHareket[] = [];
 
@@ -182,20 +184,22 @@ export function getMusteriCariHareketleri(
       ref_id: b.id
     });
 
-    // Geriye dönük: müşterinin hiç tahsilat kaydı yoksa, odendi=1 bakımları
-    // ödeme hareketi olarak göster (eski sistem uyumluluğu)
-    if (mTahsilatlar.length === 0 && b.odendi === 1) {
-      hareketler.push({
-        id: `eski_odeme_${b.id}`,
-        musteri_id: b.musteri_id,
-        tarih: b.tarih,
-        tip: "ALACAK",
-        kategori: "TAHSILAT",
-        tutar: b.toplam || 0,
-        baslik: "💵 Ödeme Alındı",
-        aciklama: "Tam Ödeme Kapatıldı (Eski Kayıt)",
-        ref_id: b.id
-      });
+    // Geriye dönük: odendi=1 bakımların ödeme hareketi (tahsilatta bakim_id ile eşleşme yoksa)
+    if (b.odendi === 1) {
+      const varMi = mTahsilatlar.some(t => t.bakim_id === b.id);
+      if (!varMi) {
+        hareketler.push({
+          id: `eski_odeme_${b.id}`,
+          musteri_id: b.musteri_id,
+          tarih: b.tarih,
+          tip: "ALACAK",
+          kategori: "TAHSILAT",
+          tutar: b.toplam || 0,
+          baslik: "💵 Ödeme Alındı",
+          aciklama: "Tam Ödeme Kapatıldı (Eski Kayıt)",
+          ref_id: b.id
+        });
+      }
     }
   }
 

@@ -592,9 +592,11 @@ export default function App() {
             <MusteriListesi
               musteriler={musteriler}
               bakimlar={bakimlar}
+              tahsilatlar={tahsilatlar}
               onAddOrEdit={handleAddOrEditMusteri}
               onDelete={handleDeleteMusteri}
               onSelectMusteri={handleSelectMusteri}
+              onSaveTahsilat={handleSaveTahsilat}
             />
           </div>
           {selectedMusteriId !== null && (

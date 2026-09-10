@@ -45,7 +45,9 @@ describe("Kısmi Ödeme Senaryosu (9000 borç, 4000 ödeme)", () => {
     expect(ozet.kalanBakiye).toBe(5000);
   });
 
-  it("odendi=1 olan bakım, tahsilatlarda bakim_id eşleşmesi olmasa bile çift sayılmamalı", () => {
+  it("odendi=1 bakım + genel tahsilat → ikisi de ayrı ödeme olarak sayılır", () => {
+    // Tahsilat akışı artık odendi=1 ayarlamıyor, bu yüzden odendi=1 eski sistem ödeme,
+    // tahsilat ise ayrı/yeni bir ödeme. İkisi de sayılır.
     const bakimlar: Bakim[] = [
       { id: 201, musteri_id: 10, tarih: "2026-09-01", parcalar: "[]", toplam: 9000, not: "", odendi: 1 }
     ];
@@ -55,8 +57,9 @@ describe("Kısmi Ödeme Senaryosu (9000 borç, 4000 ödeme)", () => {
     ];
 
     const ozet = getMusteriCariOzet(10, bakimlar, tahsilatlar);
-    expect(ozet.tahsilEdilen).toBe(4000);
-    expect(ozet.kalanBakiye).toBe(5000);
+    // odendi=1 bakım (9000) + tahsilat (4000) = 13000
+    expect(ozet.tahsilEdilen).toBe(13000);
+    expect(ozet.kalanBakiye).toBe(0); // max(0, 9000-13000) = 0
   });
 });
 
@@ -93,19 +96,19 @@ describe("Ödeme Olmadan Bakım Kaydı", () => {
 });
 
 describe("Cari Hareketler — Çift Kayıt Kontrolü", () => {
-  it("odendi=1 ve tahsilat kaydı varken hareket listesinde çift alacak olmamalı", () => {
+  it("odendi=1 ve tahsilat kaydı (bakim_id eşleşmeli) varken çift alacak olmamalı", () => {
     const bakimlar: Bakim[] = [
       { id: 501, musteri_id: 40, tarih: "2026-09-01", parcalar: "[]", toplam: 5000, not: "", odendi: 1 }
     ];
 
     const tahsilatlar: Tahsilat[] = [
-      { id: "ths_1", musteri_id: 40, tarih: "2026-09-01", tutar: 5000, aciklama: "Tam ödeme" }
+      { id: "ths_1", musteri_id: 40, bakim_id: 501, tarih: "2026-09-01", tutar: 5000, aciklama: "Tam ödeme" }
     ];
 
     const hareketler = getMusteriCariHareketleri(40, bakimlar, tahsilatlar);
     const alacaklar = hareketler.filter(h => h.tip === "ALACAK");
 
-    // Tahsilat kaydı var → sadece tahsilat sayılır, odendi=1 ek alacak oluşturmaz
+    // bakim_id eşleşiyor → sadece tahsilat sayılır
     expect(alacaklar.length).toBe(1);
     expect(alacaklar[0].tutar).toBe(5000);
   });
@@ -139,18 +142,36 @@ describe("Eski Kayıt Uyumluluğu — odendi=1 ve hiç tahsilat yoksa", () => {
     expect(ozet.kalanBakiye).toBe(3000);
   });
 
-  it("odendi=1 bakım, tahsilat varsa SADECE tahsilat sayılmalı (çift sayım engeli)", () => {
+  it("odendi=1 bakım + genel tahsilat (bakim_id yok) → her ikisi de sayılır", () => {
+    // Bu senaryo: eski bakım odendi=1 + yeni ayrı bir ödeme
+    // bakim_id eşleşmesi olmadığı için ikisi de sayılır
     const bakimlar: Bakim[] = [
       { id: 801, musteri_id: 70, tarih: "2026-01-01", parcalar: "[]", toplam: 5000, not: "", odendi: 1 }
     ];
 
     const tahsilatlar: Tahsilat[] = [
-      { id: "ths_1", musteri_id: 70, tarih: "2026-01-01", tutar: 3000, aciklama: "Kısmi ödeme" }
+      { id: "ths_1", musteri_id: 70, tarih: "2026-03-01", tutar: 3000, aciklama: "Yeni ödeme" }
     ];
 
     const ozet = getMusteriCariOzet(70, bakimlar, tahsilatlar);
-    // odendi=1 AMA tahsilat var → sadece tahsilat (3000) sayılır, bakım tutarı (5000) EKLENMEz
-    expect(ozet.tahsilEdilen).toBe(3000);
-    expect(ozet.kalanBakiye).toBe(2000);
+    // odendi=1 bakım (5000) + tahsilat (3000) = 8000 tahsil edilmiş
+    // toplamAlacak = 5000, tahsilEdilen = 8000 → kalanBakiye = max(0, 5000-8000) = 0
+    expect(ozet.tahsilEdilen).toBe(8000);
+    expect(ozet.kalanBakiye).toBe(0);
+  });
+
+  it("odendi=1 bakım + tahsilat with bakim_id match → çift sayılmaz", () => {
+    const bakimlar: Bakim[] = [
+      { id: 901, musteri_id: 80, tarih: "2026-01-01", parcalar: "[]", toplam: 5000, not: "", odendi: 1 }
+    ];
+
+    const tahsilatlar: Tahsilat[] = [
+      { id: "ths_1", musteri_id: 80, bakim_id: 901, tarih: "2026-01-01", tutar: 5000, aciklama: "Tam ödeme" }
+    ];
+
+    const ozet = getMusteriCariOzet(80, bakimlar, tahsilatlar);
+    // bakim_id eşleşiyor → odendi=1 sayılmaz, sadece tahsilat sayılır
+    expect(ozet.tahsilEdilen).toBe(5000);
+    expect(ozet.kalanBakiye).toBe(0);
   });
 });
