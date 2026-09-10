@@ -105,11 +105,12 @@ describe("Cari Hareketler — Çift Kayıt Kontrolü", () => {
     const hareketler = getMusteriCariHareketleri(40, bakimlar, tahsilatlar);
     const alacaklar = hareketler.filter(h => h.tip === "ALACAK");
 
+    // Tahsilat kaydı var → sadece tahsilat sayılır, odendi=1 ek alacak oluşturmaz
     expect(alacaklar.length).toBe(1);
     expect(alacaklar[0].tutar).toBe(5000);
   });
 
-  it("Hiç tahsilat yokken ve odendi=1 olsa bile hayalet alacak oluşmamalı", () => {
+  it("Hiç tahsilat yokken ve odendi=1 ise eski kayıt olarak ödeme görünmeli", () => {
     const bakimlar: Bakim[] = [
       { id: 601, musteri_id: 50, tarih: "2026-09-01", parcalar: "[]", toplam: 3000, not: "", odendi: 1 }
     ];
@@ -117,6 +118,39 @@ describe("Cari Hareketler — Çift Kayıt Kontrolü", () => {
     const hareketler = getMusteriCariHareketleri(50, bakimlar, []);
     const alacaklar = hareketler.filter(h => h.tip === "ALACAK");
 
-    expect(alacaklar.length).toBe(0);
+    // Hiç tahsilat yok → eski odendi=1 bakımı ödeme olarak gösterilmeli
+    expect(alacaklar.length).toBe(1);
+    expect(alacaklar[0].tutar).toBe(3000);
+    expect(alacaklar[0].aciklama).toContain("Eski Kayıt");
+  });
+});
+
+describe("Eski Kayıt Uyumluluğu — odendi=1 ve hiç tahsilat yoksa", () => {
+  it("odendi=1 bakım, hiç tahsilat yoksa ödenmiş sayılmalı", () => {
+    const bakimlar: Bakim[] = [
+      { id: 701, musteri_id: 60, tarih: "2026-01-01", parcalar: "[]", toplam: 2000, not: "", odendi: 1 },
+      { id: 702, musteri_id: 60, tarih: "2026-02-01", parcalar: "[]", toplam: 3000, not: "", odendi: 0 }
+    ];
+
+    const ozet = getMusteriCariOzet(60, bakimlar, []);
+    expect(ozet.toplamAlacak).toBe(5000);
+    // Sadece odendi=1 olan 2000₺ tahsil edilmiş sayılır
+    expect(ozet.tahsilEdilen).toBe(2000);
+    expect(ozet.kalanBakiye).toBe(3000);
+  });
+
+  it("odendi=1 bakım, tahsilat varsa SADECE tahsilat sayılmalı (çift sayım engeli)", () => {
+    const bakimlar: Bakim[] = [
+      { id: 801, musteri_id: 70, tarih: "2026-01-01", parcalar: "[]", toplam: 5000, not: "", odendi: 1 }
+    ];
+
+    const tahsilatlar: Tahsilat[] = [
+      { id: "ths_1", musteri_id: 70, tarih: "2026-01-01", tutar: 3000, aciklama: "Kısmi ödeme" }
+    ];
+
+    const ozet = getMusteriCariOzet(70, bakimlar, tahsilatlar);
+    // odendi=1 AMA tahsilat var → sadece tahsilat (3000) sayılır, bakım tutarı (5000) EKLENMEz
+    expect(ozet.tahsilEdilen).toBe(3000);
+    expect(ozet.kalanBakiye).toBe(2000);
   });
 });

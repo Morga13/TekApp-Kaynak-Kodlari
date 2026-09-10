@@ -134,13 +134,19 @@ export function getMusteriCariOzet(
   const toplamAlacak = mBakimlar.reduce((sum, b) => sum + (b.toplam || 0), 0);
 
   // Tahsil Edilen = Tahsilatlar tablosundaki toplam ödemeler
-  const tahsilEdilen = mTahsilatlar.reduce((sum, t) => sum + (t.tutar || 0), 0);
+  let tahsilEdilen = mTahsilatlar.reduce((sum, t) => sum + (t.tutar || 0), 0);
 
-  // NOT: Eski geriye dönük uyumluluk kodu (odendi === 1 → otomatik tahsilat sayma)
-  // kaldırıldı. Bu mantık, tahsilat kaydı bakim_id olmadan kaydedildiğinde
-  // çift sayıma neden oluyordu (hem tahsilat tablosu hem odendi === 1 üzerinden aynı
-  // ödeme iki kez sayılıyordu). Artık sadece tahsilatlar tablosu borç takibinin
-  // tek doğru kaynağıdır (single source of truth).
+  // Geriye dönük uyumluluk (eski kayıtlar):
+  // Müşterinin HİÇ tahsilat kaydı yoksa → eski odendi=1 bakımları ödeme sayılır.
+  // Müşterinin tahsilat kaydı VARSA → sadece tahsilatlar tablosu geçerlidir
+  // (çift sayımı engeller: tahsilat + odendi=1 aynı ödemeyi iki kez saymaz).
+  if (mTahsilatlar.length === 0) {
+    for (const b of mBakimlar) {
+      if (b.odendi === 1) {
+        tahsilEdilen += (b.toplam || 0);
+      }
+    }
+  }
 
   const kalanBakiye = Math.max(0, toplamAlacak - tahsilEdilen);
 
@@ -176,8 +182,21 @@ export function getMusteriCariHareketleri(
       ref_id: b.id
     });
 
-    // NOT: Eski "odendi === 1 → otomatik alacak hareketi" mantığı kaldırıldı.
-    // Bu mantık çift sayıma neden oluyordu. Tahsilatlar tablosu tek doğru kaynaktır.
+    // Geriye dönük: müşterinin hiç tahsilat kaydı yoksa, odendi=1 bakımları
+    // ödeme hareketi olarak göster (eski sistem uyumluluğu)
+    if (mTahsilatlar.length === 0 && b.odendi === 1) {
+      hareketler.push({
+        id: `eski_odeme_${b.id}`,
+        musteri_id: b.musteri_id,
+        tarih: b.tarih,
+        tip: "ALACAK",
+        kategori: "TAHSILAT",
+        tutar: b.toplam || 0,
+        baslik: "💵 Ödeme Alındı",
+        aciklama: "Tam Ödeme Kapatıldı (Eski Kayıt)",
+        ref_id: b.id
+      });
+    }
   }
 
   // 2. Alacak Hareketleri (Tahsilatlar / Ödemeler)

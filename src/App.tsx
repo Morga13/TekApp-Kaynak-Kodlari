@@ -687,18 +687,38 @@ export default function App() {
               onClick={async () => {
                 setSyncing(true);
                 try {
+                  // Kuyruk sayısını önce tazele
+                  const currentQueue = getOfflineQueue();
+                  if (currentQueue.length === 0) {
+                    setOfflineQueueCount(0);
+                    alert("✅ Bekleyen işlem kalmadı.");
+                    return;
+                  }
                   const result = await processOfflineQueue(() => loadAllData(true));
                   setOfflineQueueCount(getOfflineQueue().length);
-                  if (result.syncedCount > 0) {
-                    alert(`✅ ${result.syncedCount} bekleyen işlem başarıyla senkronize edildi.`);
+                  if (result.syncedCount > 0 && result.errors === 0) {
+                    const kalan = getOfflineQueue().length;
+                    alert(`✅ ${result.syncedCount} işlem senkronize edildi.${kalan > 0 ? ` ${kalan} işlem kaldı.` : ''}`);
                   } else if (result.errors > 0) {
-                    alert(`⚠️ Senkronizasyon sırasında ${result.errors} hata oluştu. Lütfen tekrar deneyin.`);
-                  } else {
-                    alert("ℹ️ Senkronize edilecek işlem bulunamadı.");
+                    const kalan = getOfflineQueue().length;
+                    const temizle = confirm(
+                      `⚠️ ${result.errors} işlem senkronize edilemedi.\n${kalan} bekleyen işlem var.\n\nBu işlemler eski/bozuk olabilir.\nTemizlemek ister misiniz? (Verileriniz etkilenmez)`
+                    );
+                    if (temizle) {
+                      // Bozuk kuyruğu temizle
+                      localStorage.removeItem("tekapp_offline_queue");
+                      setOfflineQueueCount(0);
+                      await loadAllData(true);
+                      alert("✅ Bekleyen kuyruk temizlendi.");
+                    }
                   }
                 } catch (err) {
                   console.error("Sync button error:", err);
-                  alert("❌ Senkronizasyon başarısız oldu. Lütfen internet bağlantınızı kontrol edin.");
+                  const temizle = confirm("❌ Senkronizasyon başarısız.\n\nBekleyen kuyruğu temizlemek ister misiniz?");
+                  if (temizle) {
+                    localStorage.removeItem("tekapp_offline_queue");
+                    setOfflineQueueCount(0);
+                  }
                 } finally {
                   setOfflineQueueCount(getOfflineQueue().length);
                   setSyncing(false);
