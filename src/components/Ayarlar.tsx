@@ -257,6 +257,7 @@ export default function Ayarlar({
   const [odemeModalMusteri, setOdemeModalMusteri] = useState<{ id: number; ad: string; kalanBakiye: number } | null>(null);
   const [tahsilatTutar, setTahsilatTutar] = useState("");
   const [tahsilatTarih, setTahsilatTarih] = useState(new Date().toISOString().split("T")[0]);
+  const [tahsilatSaving, setTahsilatSaving] = useState(false);
 
   const handleOpenTahsilatModal = (m: Musteri, kalanBakiye: number) => {
     setOdemeModalMusteri({ id: m.id, ad: m.ad, kalanBakiye });
@@ -265,7 +266,7 @@ export default function Ayarlar({
   };
 
   const handleSaveTahsilat = async () => {
-    if (!odemeModalMusteri) return;
+    if (!odemeModalMusteri || tahsilatSaving) return;
     const tutarNum = parseFloat(tahsilatTutar.replace(",", "."));
     if (isNaN(tutarNum) || tutarNum <= 0) {
       alert("Lütfen geçerli bir ödeme tutarı giriniz.");
@@ -279,17 +280,23 @@ export default function Ayarlar({
       aciklama: "Tahsilat"
     };
 
-    // Supabase'e kaydet (tüm cihazlara anlık senkronize eder)
-    if (onSaveTahsilat) {
-      await onSaveTahsilat(tahsilatPayload);
-    } else {
-      // Fallback: localStorage'a yaz
-      localSaveTahsilat(tahsilatPayload);
-    }
+    setTahsilatSaving(true);
+    try {
+      // Supabase'e kaydet (tüm cihazlara anlık senkronize eder)
+      if (onSaveTahsilat) {
+        await onSaveTahsilat(tahsilatPayload);
+      } else {
+        // Fallback: localStorage'a yaz
+        localSaveTahsilat(tahsilatPayload);
+      }
 
-    setOdemeModalMusteri(null);
-    setTahsilatTutar("");
-    alert(`${odemeModalMusteri.ad} için ${tutarNum.toLocaleString('tr-TR')} ₺ ödeme kaydı eklendi.`);
+      const mAd = odemeModalMusteri.ad;
+      setOdemeModalMusteri(null);
+      setTahsilatTutar("");
+      alert(`${mAd} için ${tutarNum.toLocaleString('tr-TR')} ₺ ödeme kaydı eklendi.`);
+    } finally {
+      setTahsilatSaving(false);
+    }
   };
 
   return (
@@ -693,9 +700,10 @@ export default function Ayarlar({
                 </button>
                 <button
                   onClick={handleSaveTahsilat}
-                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
+                  disabled={tahsilatSaving}
+                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
                 >
-                  Ödemeyi Kaydet
+                  {tahsilatSaving ? "Kaydediliyor..." : "Ödemeyi Kaydet"}
                 </button>
               </div>
             </div>

@@ -1,4 +1,5 @@
 import { Network, ConnectionStatus } from "@capacitor/network";
+import { Musteri, Bakim, Tahsilat } from "../types";
 import {
   saveMusteri,
   deleteMusteri,
@@ -7,7 +8,23 @@ import {
   deleteBakim,
   saveParca,
   deleteParca,
+  saveTahsilatToSupabase,
+  deleteTahsilatFromSupabase,
 } from "../db/supabase";
+
+/**
+ * Çevrimdışı işlemlerde tekrar denemelerde çift kayıt oluşmaması için UUID üretir.
+ */
+export function generateClientUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
 
 export interface QueueItem {
   id: string;
@@ -18,7 +35,9 @@ export interface QueueItem {
     | "UPDATE_BAKIM"
     | "DELETE_BAKIM"
     | "SAVE_PARCA"
-    | "DELETE_PARCA";
+    | "DELETE_PARCA"
+    | "SAVE_TAHSILAT"
+    | "DELETE_TAHSILAT";
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   payload: any;
   timestamp: number;
@@ -148,6 +167,12 @@ export async function processOfflineQueue(onSyncSuccess?: () => void | Promise<v
           case "DELETE_PARCA":
             await deleteParca(item.payload.id);
             break;
+          case "SAVE_TAHSILAT":
+            await saveTahsilatToSupabase(item.payload);
+            break;
+          case "DELETE_TAHSILAT":
+            await deleteTahsilatFromSupabase(item.payload.id);
+            break;
         }
 
         removeFromOfflineQueue(item.id);
@@ -176,4 +201,75 @@ export async function processOfflineQueue(onSyncSuccess?: () => void | Promise<v
   }
 
   return { syncedCount, errors: errorCount };
+}
+
+/**
+ * Sunucudan çekilen verilerin üzerine henüz senkronize edilmemiş yerel kuyruk işlemlerini uygular.
+ * Böylece çevrimdışı silinen bir borç/bakım veya eklenen bir tahsilat yenileme sırasında kaybolmaz.
+ */
+export function applyOfflineQueueOverlay(
+  serverData: {
+    musteriler: Musteri[];
+    bakimlar: Bakim[];
+    tahsilatlar: Tahsilat[];
+  },
+  queue: QueueItem[] = getOfflineQueue()
+): {
+  musteriler: Musteri[];
+  bakimlar: Bakim[];
+  tahsilatlar: Tahsilat[];
+} {
+  if (!queue || queue.length === 0) return serverData;
+
+  let musteriler = [...serverData.musteriler];
+  let bakimlar = [...serverData.bakimlar];
+  let tahsilatlar = [...serverData.tahsilatlar];
+
+  for (const item of queue) {
+    switch (item.type) {
+      case "DELETE_MUSTERI": {
+        const delId = Number(item.payload?.id);
+        musteriler = musteriler.filter((m) => Number(m.id) !== delId);
+        bakimlar = bakimlar.filter((b) => Number(b.musteri_id) !== delId);
+        tahsilatlar = tahsilatlar.filter((t) => Number(t.musteri_id) !== delId);
+        break;
+      }
+      case "SAVE_BAKIM": {
+        if (item.payload && typeof item.payload === "object") {
+          const tempId = item.payload._localId || -Math.abs(item.timestamp);
+          if (!bakimlar.some((b) => b.id === tempId)) {
+            bakimlar = [{ ...item.payload, id: tempId }, ...bakimlar];
+          }
+        }
+        break;
+      }
+      case "UPDATE_BAKIM": {
+        const targetId = Number(item.payload?.id);
+        const updates = item.payload?.updates || {};
+        bakimlar = bakimlar.map((b) =>
+          Number(b.id) === targetId ? { ...b, ...updates } : b
+        );
+        break;
+      }
+      case "DELETE_BAKIM": {
+        const delId = Number(item.payload?.id);
+        bakimlar = bakimlar.filter((b) => Number(b.id) !== delId);
+        break;
+      }
+      case "SAVE_TAHSILAT": {
+        const t = item.payload as Tahsilat | undefined;
+        if (t && t.id && !tahsilatlar.some((existing) => existing.id === t.id)) {
+          tahsilatlar = [t, ...tahsilatlar];
+        }
+        break;
+      }
+      case "DELETE_TAHSILAT": {
+        const delId = item.payload?.id;
+        tahsilatlar = tahsilatlar.filter((t) => t.id !== delId);
+        break;
+      }
+    }
+  }
+
+  return { musteriler, bakimlar, tahsilatlar };
 }

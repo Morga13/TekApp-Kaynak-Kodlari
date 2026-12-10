@@ -86,6 +86,7 @@ export default function MusteriListesi({
   const [tahsilatTutar, setTahsilatTutar] = useState("");
   const [tahsilatTarih, setTahsilatTarih] = useState(new Date().toISOString().split("T")[0]);
   const [tahsilatNot, setTahsilatNot] = useState("");
+  const [tahsilatSaving, setTahsilatSaving] = useState(false);
 
   const handleOpenQuickOdeme = (m: Musteri) => {
     const ozet = getMusteriCariOzet(m.id, bakimlar, tahsilatlar);
@@ -96,7 +97,7 @@ export default function MusteriListesi({
   };
 
   const handleSaveQuickTahsilat = async () => {
-    if (!odemeModalMusteri) return;
+    if (!odemeModalMusteri || tahsilatSaving) return;
     const tutarNum = parseFloat(tahsilatTutar.replace(",", "."));
     if (isNaN(tutarNum) || tutarNum <= 0) {
       alert("Lütfen geçerli bir ödeme tutarı giriniz.");
@@ -110,15 +111,21 @@ export default function MusteriListesi({
       aciklama: tahsilatNot.trim() || "Tahsilat"
     };
 
-    if (onSaveTahsilat) {
-      await onSaveTahsilat(payload);
-    } else {
-      saveTahsilat(payload);
-    }
+    setTahsilatSaving(true);
+    try {
+      if (onSaveTahsilat) {
+        await onSaveTahsilat(payload);
+      } else {
+        saveTahsilat(payload);
+      }
 
-    setOdemeModalMusteri(null);
-    setTahsilatTutar("");
-    alert(`${odemeModalMusteri.ad} için ${tutarNum.toLocaleString('tr-TR')} ₺ tahsilat başarıyla kaydedildi.`);
+      const mAd = odemeModalMusteri.ad;
+      setOdemeModalMusteri(null);
+      setTahsilatTutar("");
+      alert(`${mAd} için ${tutarNum.toLocaleString('tr-TR')} ₺ tahsilat başarıyla kaydedildi.`);
+    } finally {
+      setTahsilatSaving(false);
+    }
   };
 
   const handlePickContact = async () => {
@@ -745,9 +752,10 @@ export default function MusteriListesi({
                 </button>
                 <button
                   onClick={handleSaveQuickTahsilat}
-                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition"
+                  disabled={tahsilatSaving}
+                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold shadow-xs transition"
                 >
-                  Ödemeyi Kaydet
+                  {tahsilatSaving ? "Kaydediliyor..." : "Ödemeyi Kaydet"}
                 </button>
               </div>
             </div>

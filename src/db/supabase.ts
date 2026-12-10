@@ -15,28 +15,67 @@ export const supabase = createClient(
 export const isSupabaseConfigured = () =>
   Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
+const PAGE_SIZE = 1000;
+
+/**
+ * PostgREST 1000 satır limitine takılmadan tüm kayıtları sayfalı çeker.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function fetchAllRows(
+  table: string,
+  orderColumns: { column: string; ascending: boolean; nullsFirst?: boolean }[]
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+): Promise<any[]> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const allRows: any[] = [];
+  let from = 0;
+
+  while (true) {
+    let query = supabase
+      .from(table)
+      .select("*")
+      .range(from, from + PAGE_SIZE - 1);
+
+    for (const ord of orderColumns) {
+      query = query.order(ord.column, {
+        ascending: ord.ascending,
+        ...(ord.nullsFirst !== undefined ? { nullsFirst: ord.nullsFirst } : {}),
+      });
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+    const rows = data || [];
+    allRows.push(...rows);
+    if (rows.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return allRows;
+}
+
 // ─────────────────────────────────────────
 // MÜŞTERİLER
 // ─────────────────────────────────────────
 
 export async function getMusteriler(): Promise<Musteri[]> {
   // Önce last_activity_at'e göre sıralamayı dene
-  let { data, error } = await supabase
-    .from("musteriler")
-    .select("*")
-    .order("last_activity_at", { ascending: false, nullsFirst: false })
-    .order("id", { ascending: false });
-
-  // Eğer last_activity_at sütunu henüz veritabanında yoksa, id'ye göre sırala
-  if (error) {
-    const fallback = await supabase
-      .from("musteriler")
-      .select("*")
-      .order("id", { ascending: false });
-    if (fallback.error) throw fallback.error;
-    data = fallback.data;
+  try {
+    const data = await fetchAllRows("musteriler", [
+      { column: "last_activity_at", ascending: false, nullsFirst: false },
+      { column: "id", ascending: false },
+    ]);
+    return data.map(rowToMusteri);
+  } catch (err: any) {
+    // Sadece last_activity_at sütunu yoksa id'ye göre fallback yap
+    if (err?.code === "42703" || err?.message?.includes("last_activity_at")) {
+      const fallback = await fetchAllRows("musteriler", [
+        { column: "id", ascending: false },
+      ]);
+      return fallback.map(rowToMusteri);
+    }
+    throw err;
   }
-  return (data || []).map(rowToMusteri);
 }
 
 export async function saveMusteri(
@@ -191,12 +230,8 @@ export async function syncStokToParcalar(): Promise<void> {
 // ─────────────────────────────────────────
 
 export async function getBakimlar(): Promise<Bakim[]> {
-  const { data, error } = await supabase
-    .from("bakimlar")
-    .select("*")
-    .order("id", { ascending: false });
-  if (error) throw error;
-  return (data || []).map(rowToBakim);
+  const data = await fetchAllRows("bakimlar", [{ column: "id", ascending: false }]);
+  return data.map(rowToBakim);
 }
 
 export async function saveBakim(bakim: Omit<Bakim, "id">): Promise<Bakim[]> {
@@ -385,37 +420,23 @@ export async function importAllData(data: {
 
 /**
  * Supabase'den tüm tahsilat kayıtlarını çeker.
- * localStorage fallback: Supabase erişilemezse localStorage'dan okur.
  */
 export async function getTahsilatlar(): Promise<Tahsilat[]> {
-  try {
-    const { data, error } = await supabase
-      .from("tahsilatlar")
-      .select("*")
-      .order("created_at", { ascending: false });
-    if (error) throw error;
-    return (data || []).map(rowToTahsilat);
-  } catch (err) {
-    // Supabase erişilemezse localStorage'dan oku (offline fallback)
-    console.warn("Supabase tahsilatlar yüklenemedi, localStorage fallback:", err);
-    try {
-      const raw = localStorage.getItem("tekapp_tahsilatlar");
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  }
+  const data = await fetchAllRows("tahsilatlar", [
+    { column: "created_at", ascending: false },
+  ]);
+  return data.map(rowToTahsilat);
 }
 
 /**
  * Yeni bir tahsilat kaydını Supabase'e kaydeder.
- * Başarısız olursa localStorage'a yazar (offline fallback).
+ * İstemci tarafından id verilmişse upsert ile tekrar denemelerde çift kayıt önlenir.
  */
 export async function saveTahsilatToSupabase(
   tahsilat: Omit<Tahsilat, "id"> & { id?: string }
 ): Promise<Tahsilat[]> {
-  const payload = {
-    id: tahsilat.id || undefined, // let DB generate if undefined
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const payload: any = {
     musteri_id: tahsilat.musteri_id,
     bakim_id: tahsilat.bakim_id || null,
     taksit_id: tahsilat.taksit_id || null,
@@ -424,8 +445,17 @@ export async function saveTahsilatToSupabase(
     aciklama: tahsilat.aciklama || "Tahsilat",
   };
 
-  const { error } = await supabase.from("tahsilatlar").insert(payload);
-  if (error) throw error;
+  if (tahsilat.id) {
+    payload.id = tahsilat.id;
+    const { error } = await supabase
+      .from("tahsilatlar")
+      .upsert(payload, { onConflict: "id" });
+    if (error) throw error;
+  } else {
+    const { error } = await supabase.from("tahsilatlar").insert(payload);
+    if (error) throw error;
+  }
+
   return getTahsilatlar();
 }
 
@@ -443,35 +473,55 @@ export async function deleteTahsilatFromSupabase(id: string): Promise<Tahsilat[]
 // Bir cihazda değişiklik → tüm cihazlarda anında yansır
 // ─────────────────────────────────────────
 
+const channelTimers = new WeakMap<RealtimeChannel, ReturnType<typeof setTimeout>>();
+
 export function subscribeToChanges(onUpdate: () => void): RealtimeChannel {
-  const channel = supabase
-    .channel("tekapp-realtime")
+  const channelName = `tekapp-realtime-${Date.now()}`;
+  let channel: RealtimeChannel;
+
+  const scheduleUpdate = () => {
+    const existing = channelTimers.get(channel);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      channelTimers.delete(channel);
+      onUpdate();
+    }, 350);
+    channelTimers.set(channel, timer);
+  };
+
+  channel = supabase
+    .channel(channelName)
     .on(
       "postgres_changes",
       { event: "*", schema: "public", table: "musteriler" },
-      () => onUpdate()
+      scheduleUpdate
     )
     .on(
       "postgres_changes",
       { event: "*", schema: "public", table: "parcalar" },
-      () => onUpdate()
+      scheduleUpdate
     )
     .on(
       "postgres_changes",
       { event: "*", schema: "public", table: "bakimlar" },
-      () => onUpdate()
+      scheduleUpdate
     )
     .on(
       "postgres_changes",
       // TAHSİLATLAR: iOS'ta ödeme yapıldığında Android'e anında yansır
       { event: "*", schema: "public", table: "tahsilatlar" },
-      () => onUpdate()
+      scheduleUpdate
     )
     .subscribe();
   return channel;
 }
 
 export function unsubscribe(channel: RealtimeChannel) {
+  const timer = channelTimers.get(channel);
+  if (timer) {
+    clearTimeout(timer);
+    channelTimers.delete(channel);
+  }
   supabase.removeChannel(channel);
 }
 

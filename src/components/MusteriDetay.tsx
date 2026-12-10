@@ -20,6 +20,7 @@ interface MusteriDetayProps {
   onUpdateOdemeDurumu: (id: number, odendi: number) => void;
   onUpdateBakim: (id: number, updates: { toplam?: number; indirim?: number; not?: string; odendi?: number }) => void;
   onSaveTahsilat?: (tahsilat: Omit<Tahsilat, "id"> & { id?: string }) => Promise<Tahsilat[]>;
+  onDeleteTahsilat?: (id: string) => Promise<void> | void;
 }
 
 const HATIRLATICI_KEY = "tekapp_bakim_hatirlatici";
@@ -76,12 +77,16 @@ export default function MusteriDetay({
   onNewBakimClick,
   onUpdateOdemeDurumu,
   onUpdateBakim,
-  onSaveTahsilat
+  onSaveTahsilat,
+  onDeleteTahsilat
 }: MusteriDetayProps) {
   const musteri = musteriler.find((m) => m.id === musteriId);
   const mBakimlar = React.useMemo(() => bakimlar
-    .filter((b) => b.musteri_id === musteriId)
+    .filter((b) => Number(b.musteri_id) === Number(musteriId))
     .sort((a, b) => b.tarih.localeCompare(a.tarih)), [bakimlar, musteriId]);
+  const mTahsilatlar = React.useMemo(() => tahsilatlar
+    .filter((t) => Number(t.musteri_id) === Number(musteriId))
+    .sort((a, b) => b.tarih.localeCompare(a.tarih)), [tahsilatlar, musteriId]);
 
   // Hatırlatıcı state
   const [hatirlaticiModalOpen, setHatirlaticiModalOpen] = useState(false);
@@ -92,6 +97,7 @@ export default function MusteriDetay({
   const [odemeModalOpen, setOdemeModalOpen] = useState(false);
   const [tahsilatTutar, setTahsilatTutar] = useState("");
   const [tahsilatTarih, setTahsilatTarih] = useState(new Date().toISOString().split("T")[0]);
+  const [tahsilatSaving, setTahsilatSaving] = useState(false);
 
   // Bakım Düzenleme Modal State
   const [editBakimId, setEditBakimId] = useState<number | null>(null);
@@ -209,6 +215,7 @@ export default function MusteriDetay({
   };
 
   const handleSaveTahsilat = async () => {
+    if (tahsilatSaving) return;
     const tutarNum = parseFloat(tahsilatTutar.replace(",", "."));
     if (isNaN(tutarNum) || tutarNum <= 0) {
       alert("Lütfen geçerli bir ödeme tutarı giriniz.");
@@ -222,21 +229,26 @@ export default function MusteriDetay({
       aciklama: "Tahsilat"
     };
 
-    // Supabase'e kaydet (tüm cihazlara anlık senkronize eder)
-    if (onSaveTahsilat) {
-      await onSaveTahsilat(tahsilatPayload);
-    } else {
-      // Fallback: localStorage'a yaz
-      localSaveTahsilat(tahsilatPayload);
+    setTahsilatSaving(true);
+    try {
+      // Supabase'e kaydet (tüm cihazlara anlık senkronize eder)
+      if (onSaveTahsilat) {
+        await onSaveTahsilat(tahsilatPayload);
+      } else {
+        // Fallback: localStorage'a yaz
+        localSaveTahsilat(tahsilatPayload);
+      }
+
+      // NOT: Bakım kayıtlarının odendi bayrağına DOKUNMA.
+      // Tahsilat kaydı zaten ödemeyi takip eder. odendi=1 ayarlamak
+      // cari hesap hesaplamasında çift sayıma neden olur.
+
+      setTahsilatTutar("");
+      setOdemeModalOpen(false);
+      alert(`${musteri.ad} için ${tutarNum.toLocaleString('tr-TR')} ₺ ödeme başarıyla kaydedildi.`);
+    } finally {
+      setTahsilatSaving(false);
     }
-
-    // NOT: Bakım kayıtlarının odendi bayrağına DOKUNMA.
-    // Tahsilat kaydı zaten ödemeyi takip eder. odendi=1 ayarlamak
-    // cari hesap hesaplamasında çift sayıma neden olur.
-
-    setTahsilatTutar("");
-    setOdemeModalOpen(false);
-    alert(`${musteri.ad} için ${tutarNum.toLocaleString('tr-TR')} ₺ ödeme başarıyla kaydedildi.`);
   };
 
   const kalan = aktifHatirlatici ? kalanGun(aktifHatirlatici) : null;
@@ -587,6 +599,44 @@ export default function MusteriDetay({
             </p>
           )}
         </div>
+
+        {/* ALINAN ÖDEMELER (TAHSİLATLAR) */}
+        {mTahsilatlar.length > 0 && (
+          <div className="space-y-2.5">
+            <h3 className="font-bold text-slate-700 text-xs uppercase tracking-wider px-1">
+              Alınan Ödemeler (Tahsilatlar)
+            </h3>
+            {mTahsilatlar.map((t) => (
+              <div key={t.id} className="bg-white border border-emerald-100 rounded-xl p-3.5 shadow-xs flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-xs text-slate-500 font-semibold">
+                    <Calendar className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                    <span>{formatDateDDMMYYYY(t.tarih)}</span>
+                  </div>
+                  <p className="text-xs text-slate-600 mt-0.5 truncate">{t.aciklama || "Tahsilat"}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-sm font-extrabold text-emerald-700 font-mono">
+                    +{t.tutar.toLocaleString("tr-TR", { style: "currency", currency: "TRY" })}
+                  </span>
+                  {onDeleteTahsilat && (
+                    <button
+                      onClick={() => {
+                        if (confirm(`${t.tutar.toLocaleString("tr-TR")} ₺ tutarındaki bu ödeme kaydını silmek istediğinize emin misiniz?`)) {
+                          onDeleteTahsilat(t.id);
+                        }
+                      }}
+                      className="p-1 text-slate-300 hover:text-rose-500 transition cursor-pointer"
+                      title="Ödeme Kaydını Sil"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* 💵 ÖDEME AL / TAHSİLAT MODALI */}
@@ -638,9 +688,10 @@ export default function MusteriDetay({
                 </button>
                 <button
                   onClick={handleSaveTahsilat}
-                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition"
+                  disabled={tahsilatSaving}
+                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold shadow-xs transition"
                 >
-                  Ödemeyi Kaydet
+                  {tahsilatSaving ? "Kaydediliyor..." : "Ödemeyi Kaydet"}
                 </button>
               </div>
             </div>

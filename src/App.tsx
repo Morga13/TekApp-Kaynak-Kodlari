@@ -22,10 +22,14 @@ import {
   deleteStokKalemi,
   getTahsilatlar,
   saveTahsilatToSupabase,
+  deleteTahsilatFromSupabase,
   syncStokToParcalar,
 } from "./db/supabase";
 import { decreaseStockForBakim, increaseStock, StokYetersizError } from "./db/stok";
-import { saveTahsilat as localSaveTahsilat } from "./utils/cari";
+import {
+  saveTahsilat as localSaveTahsilat,
+  deleteTahsilat as localDeleteTahsilat,
+} from "./utils/cari";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 
 import MusteriListesi from "./components/MusteriListesi";
@@ -44,6 +48,8 @@ import {
   processOfflineQueue,
   addToOfflineQueue,
   getOfflineQueue,
+  applyOfflineQueueOverlay,
+  generateClientUuid,
 } from "./utils/offlineSync";
 
 type TabType = "musteriler" | "yeni-bakim" | "stok" | "ayarlar";
@@ -75,6 +81,7 @@ export default function App() {
       const m = localStorage.getItem(CACHE_KEY_M);
       const p = localStorage.getItem(CACHE_KEY_P);
       const b = localStorage.getItem(CACHE_KEY_B);
+      const t = localStorage.getItem("tekapp_tahsilatlar");
       if (m) {
         const parsed = JSON.parse(m);
         if (Array.isArray(parsed)) setMusteriler(parsed);
@@ -87,7 +94,11 @@ export default function App() {
         const parsed = JSON.parse(b);
         if (Array.isArray(parsed)) setBakimlar(parsed);
       }
-      if (m || p || b) setLoading(false);
+      if (t) {
+        const parsed = JSON.parse(t);
+        if (Array.isArray(parsed)) setTahsilatlar(parsed);
+      }
+      if (m || p || b || t) setLoading(false);
     } catch { /* ignore */ }
   }, []);
 
@@ -100,40 +111,83 @@ export default function App() {
     } catch { /* ignore */ }
   };
 
+  const loadSeqRef = useRef(0);
+  const musterilerRef = useRef<Musteri[]>(musteriler);
+  musterilerRef.current = musteriler;
+  const parcalarRef = useRef<Parca[]>(parcalar);
+  parcalarRef.current = parcalar;
+  const bakimlarRef = useRef<Bakim[]>(bakimlar);
+  bakimlarRef.current = bakimlar;
+  const tahsilatlarRef = useRef<Tahsilat[]>(tahsilatlar);
+  tahsilatlarRef.current = tahsilatlar;
+
   const loadAllData = useCallback(async (showSyncing = false) => {
+    const seq = ++loadSeqRef.current;
     try {
       if (showSyncing) setSyncing(true);
-      const [m, p, b, s, t] = await Promise.all([
+      const [mRes, pRes, bRes, sRes, tRes] = await Promise.allSettled([
         getMusteriler(),
         getParcalar(),
         getBakimlar(),
         getStok(),
         getTahsilatlar(),
       ]);
-      if (Array.isArray(m)) setMusteriler(m);
-      if (Array.isArray(p)) setParcalar(p);
-      if (Array.isArray(b)) setBakimlar(b);
-      if (Array.isArray(s)) setStokKalemleri(s);
-      if (Array.isArray(t)) {
-        setTahsilatlar(t);
-        try { localStorage.setItem("tekapp_tahsilatlar", JSON.stringify(t)); } catch { /* ignore */ }
+
+      // Daha güncel bir yükleme başladıysa bu eski cevabı yoksay
+      if (seq !== loadSeqRef.current) return;
+
+      const allFailed =
+        mRes.status === "rejected" &&
+        pRes.status === "rejected" &&
+        bRes.status === "rejected" &&
+        sRes.status === "rejected" &&
+        tRes.status === "rejected";
+
+      if (allFailed) {
+        console.error("Supabase bağlantı hatası:", mRes.reason);
+        setIsOnline(false);
+        return;
       }
-      saveToCache(Array.isArray(m) ? m : [], Array.isArray(p) ? p : [], Array.isArray(b) ? b : []);
+
+      const rawM = mRes.status === "fulfilled" && Array.isArray(mRes.value) ? mRes.value : musterilerRef.current;
+      const rawP = pRes.status === "fulfilled" && Array.isArray(pRes.value) ? pRes.value : parcalarRef.current;
+      const rawB = bRes.status === "fulfilled" && Array.isArray(bRes.value) ? bRes.value : bakimlarRef.current;
+      const rawT = tRes.status === "fulfilled" && Array.isArray(tRes.value) ? tRes.value : tahsilatlarRef.current;
+
+      // Henüz sunucuya gitmemiş yerel kuyruk işlemleri varsa üstüne uygula
+      const overlaid = applyOfflineQueueOverlay({
+        musteriler: rawM,
+        bakimlar: rawB,
+        tahsilatlar: rawT,
+      });
+
+      setMusteriler(overlaid.musteriler);
+      setParcalar(rawP);
+      setBakimlar(overlaid.bakimlar);
+      setTahsilatlar(overlaid.tahsilatlar);
+      if (sRes.status === "fulfilled" && Array.isArray(sRes.value)) {
+        setStokKalemleri(sRes.value);
+      }
+
+      try { localStorage.setItem("tekapp_tahsilatlar", JSON.stringify(overlaid.tahsilatlar)); } catch { /* ignore */ }
+      saveToCache(overlaid.musteriler, rawP, overlaid.bakimlar);
       setIsOnline(true);
 
       // STOK → PARÇA KATALOĞU OTO-SYNC
-      // Stok'taki tüm kalemler (1. Filtre Kapalı, Membran vb.) parcalar tablosuna eklenir.
-      // Zaten mevcut olanlar dokunulmaz, fiyatları korunur.
       await syncStokToParcalar();
-      // Sync sonrası parcaları yenile (yeni eklenenler UI'da görünsün)
+      if (seq !== loadSeqRef.current) return;
       const guncelParcalar = await getParcalar();
-      if (Array.isArray(guncelParcalar)) setParcalar(guncelParcalar);
+      if (seq === loadSeqRef.current && Array.isArray(guncelParcalar)) {
+        setParcalar(guncelParcalar);
+      }
     } catch (err) {
       console.error("Supabase bağlantı hatası:", err);
       setIsOnline(false);
     } finally {
-      setLoading(false);
-      setSyncing(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+        setSyncing(false);
+      }
     }
   }, []);
 
@@ -210,20 +264,80 @@ export default function App() {
     return initTheme();
   }, []);
 
+  const lastRefreshRef = useRef<number>(0);
+
+  const ensureRealtimeChannel = useCallback(() => {
+    if (!isSupabaseConfigured()) return;
+    const ch = channelRef.current;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const state = ch ? (ch as any).state : null;
+    if (!ch || (state !== "joined" && state !== "joining")) {
+      if (ch) unsubscribe(ch);
+      channelRef.current = subscribeToChanges(() => loadAllData(false));
+    }
+  }, [loadAllData]);
+
+  const syncAndRefresh = useCallback(async (force = false, showSyncing = false) => {
+    const now = Date.now();
+    if (!force && now - lastRefreshRef.current < 2000) return;
+    lastRefreshRef.current = now;
+
+    try {
+      const queue = getOfflineQueue();
+      if (queue.length > 0) {
+        await processOfflineQueue();
+        setOfflineQueueCount(getOfflineQueue().length);
+      }
+      await loadAllData(showSyncing);
+      ensureRealtimeChannel();
+    } catch (err) {
+      console.error("Otomatik yenileme hatası:", err);
+    }
+  }, [loadAllData, ensureRealtimeChannel]);
+
   useEffect(() => {
     loadFromCache();
     loadAllData(false);
-    if (isSupabaseConfigured()) {
-      channelRef.current = subscribeToChanges(() => loadAllData(true));
-    }
+    ensureRealtimeChannel();
+
+    // Uygulama arka plandan ön plana dönünce (iOS/Android) verileri anında tazele
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let appStateHandle: any = null;
+    CapApp.addListener("appStateChange", ({ isActive }) => {
+      if (isActive) {
+        syncAndRefresh(true, false);
+      }
+    }).then((h) => {
+      appStateHandle = h;
+    }).catch(() => {});
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        syncAndRefresh(false, false);
+      }
+    };
+    const handleFocus = () => {
+      syncAndRefresh(false, false);
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", handleFocus);
+
+    // 60 saniyede bir aktifken sessiz arka plan senkronizasyonu (WebSocket düşse bile güncel kalır)
     const backupInterval = setInterval(() => {
-      loadAllData(false);
-    }, 30 * 60 * 1000);
+      if (document.visibilityState === "visible") {
+        syncAndRefresh(true, false);
+      }
+    }, 60 * 1000);
+
     return () => {
       if (channelRef.current) unsubscribe(channelRef.current);
+      if (appStateHandle) appStateHandle.remove();
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", handleFocus);
       clearInterval(backupInterval);
     };
-  }, [loadAllData, loadFromCache]);
+  }, [loadAllData, loadFromCache, ensureRealtimeChannel, syncAndRefresh]);
 
   // ─── OFFLINE-FIRST AKSİYON HANDLERLARI ───────────────────────
 
@@ -516,26 +630,64 @@ export default function App() {
 
   /**
    * Tahsilat kaydet — Supabase'e yazar (tüm cihazlara anlık senkronize eder).
-   * Çevrimdışı ise localStorage'a yazar ve online olunca otomatik sync eder.
+   * Çevrimdışı ise veya hata olursa localStorage'a yazar ve offlineSync kuyruğuna ekler!
    */
   const handleSaveTahsilat = async (
     tahsilat: Omit<Tahsilat, "id"> & { id?: string }
   ): Promise<Tahsilat[]> => {
+    const payloadWithId: Tahsilat = {
+      ...tahsilat,
+      id: tahsilat.id || generateClientUuid(),
+    };
+
     if (isOnline) {
       try {
-        const updated = await saveTahsilatToSupabase(tahsilat);
-        setTahsilatlar(updated);
-        try { localStorage.setItem("tekapp_tahsilatlar", JSON.stringify(updated)); } catch { /* ignore */ }
-        return updated;
+        const updated = await saveTahsilatToSupabase(payloadWithId);
+        const overlaid = applyOfflineQueueOverlay({
+          musteriler: musterilerRef.current,
+          bakimlar: bakimlarRef.current,
+          tahsilatlar: updated,
+        });
+        setTahsilatlar(overlaid.tahsilatlar);
+        try { localStorage.setItem("tekapp_tahsilatlar", JSON.stringify(overlaid.tahsilatlar)); } catch { /* ignore */ }
+        return overlaid.tahsilatlar;
       } catch (err) {
-        console.warn("Supabase tahsilat kaydı başarısız, localStorage'a alınıyor:", err);
+        console.warn("Supabase tahsilat kaydı başarısız, senkronizasyon kuyruğuna alınıyor:", err);
       }
     }
 
-    // Çevrimdışı fallback: localStorage'a yaz
-    const updated = localSaveTahsilat(tahsilat);
+    // Çevrimdışı / hata fallback: kuyruğa ekle + yerel cache'e yaz
+    addToOfflineQueue("SAVE_TAHSILAT", payloadWithId);
+    setOfflineQueueCount(getOfflineQueue().length);
+    const updated = localSaveTahsilat(payloadWithId);
     setTahsilatlar(updated);
     return updated;
+  };
+
+  /**
+   * Tahsilat sil — Supabase'den siler, çevrimdışıysa kuyruğa ekler.
+   */
+  const handleDeleteTahsilat = async (id: string): Promise<void> => {
+    if (isOnline) {
+      try {
+        const updated = await deleteTahsilatFromSupabase(id);
+        const overlaid = applyOfflineQueueOverlay({
+          musteriler: musterilerRef.current,
+          bakimlar: bakimlarRef.current,
+          tahsilatlar: updated,
+        });
+        setTahsilatlar(overlaid.tahsilatlar);
+        try { localStorage.setItem("tekapp_tahsilatlar", JSON.stringify(overlaid.tahsilatlar)); } catch { /* ignore */ }
+        return;
+      } catch (err) {
+        console.warn("Supabase tahsilat silme başarısız, kuyruğa alınıyor:", err);
+      }
+    }
+
+    addToOfflineQueue("DELETE_TAHSILAT", { id });
+    setOfflineQueueCount(getOfflineQueue().length);
+    const updated = localDeleteTahsilat(id);
+    setTahsilatlar(updated);
   };
 
   const getBackupPayload = () => ({ musteriler, parcalar, bakimlar });
@@ -611,6 +763,7 @@ export default function App() {
               onUpdateOdemeDurumu={handleUpdateOdemeDurumu}
               onUpdateBakim={handleUpdateBakim}
               onSaveTahsilat={handleSaveTahsilat}
+              onDeleteTahsilat={handleDeleteTahsilat}
             />
           )}
         </div>
@@ -683,6 +836,16 @@ export default function App() {
               <RefreshCw className="h-3.5 w-3.5 animate-spin" />
               <span>Senkronize Ediliyor...</span>
             </div>
+          )}
+          {isOnline && !syncing && offlineQueueCount === 0 && (
+            <button
+              onClick={() => syncAndRefresh(true, true)}
+              className="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 px-2.5 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer active:scale-95"
+              title="Verileri Sunucudan Yenile"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Yenile</span>
+            </button>
           )}
           {isOnline && !syncing && offlineQueueCount > 0 && (
             <button
